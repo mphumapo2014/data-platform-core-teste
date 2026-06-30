@@ -1,53 +1,76 @@
 # Data Platform Core
 
-Este repositório contém a infraestrutura básica unificada de DataOps desenvolvida pela **LAMFO UNB**. O ecossistema é projetado de forma modular e genérica para servir como base (template/boilerplate) para orquestração, processamento e visualização de dados em múltiplos projetos.
+Este repositório contém a infraestrutura básica unificada de DataOps desenvolvida pela LAMFO UNB. Trata-se de um modelo genérico e reutilizável para servir de base no desenvolvimento de pipelines de ingestão, orquestração e visualização de dados.
 
-A stack local é composta por:
-1.  **Apache Airflow 2.8.1** (executado em modo `standalone` para desenvolvimento ágil).
-2.  **PostgreSQL 15** (banco de dados relacional e data warehouse local).
-3.  **Apache Superset** (ferramenta de BI e dashboards conectada ao Postgres).
-4.  **Jupyter Lab** (ambiente de notebooks interativos para análises e modelagem).
+A documentação detalhada sobre a arquitetura da plataforma, as ferramentas utilizadas, a governança de dados em camadas (Medalhão), o funcionamento em produção, a divisão de CI/CD e a execução de RPAs está disponível em:
+**[docs/architecture.md](file:///home/victor-schmidt/Documents/lamfo/data-platform-core/docs/architecture.md)**
 
 ---
 
-## 🚀 Como Executar Localmente
+## 1. Visão Geral da Stack
+
+*   **Apache Airflow 2.8.1**: Responsável pela orquestração, agendamento de tarefas e controle de dependências entre execuções de ETL.
+*   **Apache Superset**: Camada de Business Intelligence (BI) e visualização, utilizada para construir gráficos, dashboards interativos e exploração via consultas SQL.
+*   **JupyterLab**: Ambiente interativo para prototipagem de algoritmos, análise exploratória rápida e desenvolvimento de modelos analíticos.
+*   **PostgreSQL 15**: Banco de dados relacional que atua como repositório central de dados estruturados para as camadas analíticas.
+
+---
+
+## 2. Inicialização Local
 
 ### Pré-requisitos
-*   [Docker](https://docs.docker.com/get-docker/) e [Docker Compose](https://docs.docker.com/compose/install/) instalados.
-*   [Poetry](https://python-poetry.org/) instalado localmente (`pipx install poetry==1.8.5` recomendado) para gerenciamento de dependências e ambiente virtual do Python.
+*   Docker e Docker Compose instalados na máquina local.
+*   Poetry (gerenciador de pacotes Python) instalado localmente.
 
-### Inicialização Rápida
-1.  Configure as variáveis de ambiente a partir do template padrão:
+### Passos para Execução
+1.  Crie o arquivo de configuração de variáveis de ambiente local a partir do modelo básico:
     ```bash
     cp local.env .env
     ```
-2.  Suba os serviços via Docker Compose e inicialize as conexões do Airflow utilizando o `Makefile`:
+2.  Construa as imagens, inicialize o banco de dados e as conexões do Airflow utilizando o Makefile:
     ```bash
     make setup
     ```
 
-Isso irá:
-*   Instalar dependências de desenvolvimento do Python usando o Poetry.
-*   Construir e rodar as imagens do Airflow, PostgreSQL, Superset e Jupyter em background.
-*   Inicializar o banco de dados do Airflow e configurar a conexão `postgres_default` automática.
-
 ---
 
-## 🛠️ Portas dos Serviços Locais
+## 3. Portas dos Serviços Locais
 
-Após subir os containers, você poderá acessar as seguintes interfaces locais:
+Após a inicialização do Docker Compose, os serviços estarão acessíveis nas seguintes portas:
 
-| Serviço | Porta Local | URL de Acesso | Usuário Padrão | Senha Padrã |
+| Serviço | Porta Local | URL de Acesso | Usuário Padrão | Senha Padrão |
 | :--- | :--- | :--- | :--- | :--- |
-| **Apache Airflow** | `8080` | [http://localhost:8080](http://localhost:8080) | `airflow` | `airflow` |
-| **Apache Superset** | `8088` | [http://localhost:8088](http://localhost:8088) | `admin` | `admin` |
-| **Jupyter Lab** | `8888` | [http://localhost:8888](http://localhost:8888) | *(Acesso direto sem token)* | |
-| **PostgreSQL** | `5432` | `localhost:5432` | `postgres` | `postgres` |
+| **Apache Airflow** | `8080` | http://localhost:8080 | `airflow` | `airflow` |
+| **Apache Superset** | `8088` | http://localhost:8088 | `admin` | `admin` |
+| **JupyterLab** | `8888` | http://localhost:8888 | Acesso direto | Sem senha |
+| **PostgreSQL** | `5432` | localhost:5432 | `postgres` | `postgres` |
 
 ---
 
-## 🗃️ Inicialização Automática do Banco (Postgres)
+## 4. Inicialização de Bancos de Dados
 
-Você pode adicionar scripts SQL em `docker/postgres/` para inicializar tabelas e schemas automaticamente quando o container do banco de dados subir pela primeira vez. 
+Qualquer arquivo SQL colocado dentro do diretório `docker/postgres/` será executado de forma automática na primeira inicialização do container do banco de dados PostgreSQL. Utilize esta pasta para carregar definições de esquemas, tabelas e dados iniciais de novos projetos.
 
-Qualquer arquivo `.sql` colocado dentro de `docker/postgres/` será executado na inicialização.
+---
+
+## 5. Estrutura do Repositório
+
+```text
+├── airflow/
+│   ├── airflow.cfg             # Arquivo de configuração do Airflow
+│   ├── dags/                   # DAGs de orquestração de tarefas (ex: sample_dag.py)
+│   ├── helpers/                # Scripts Python auxiliares e conexões de rede
+│   ├── plugins/                # Plugins e operadores customizados (ex: cliente_postgres.py)
+│   └── templates/              # Modelos de e-mails ou consultas SQL
+├── docker/
+│   └── postgres/               # Scripts SQL de inicialização automática
+├── docs/
+│   └── architecture.md         # Manual detalhado de arquitetura e funcionamento
+├── notebooks/                  # Diretório mapeado para o JupyterLab local
+├── Dockerfile                  # customização do container do Airflow
+├── Dockerfile.superset         # customização do container do Superset
+├── docker-compose.yml          # Definição de execução dos containers
+├── local.env                   # Modelo de variáveis de ambiente local
+├── Makefile                    # Automação de tarefas locais (setup, format, lint, test)
+└── pyproject.toml              # Dependências de desenvolvimento controladas via Poetry
+```
