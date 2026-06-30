@@ -9,10 +9,10 @@ A documentação detalhada sobre a arquitetura da plataforma, as ferramentas uti
 
 ## 1. Visão Geral da Stack
 
-*   **Apache Airflow 2.8.1**: Responsável pela orquestração, agendamento de tarefas e controle de dependências entre execuções de ETL.
+*   **Apache Airflow 3.2.2**: Responsável pela orquestração, agendamento de tarefas e controle de dependências entre execuções de ETL.
 *   **Apache Superset**: Camada de Business Intelligence (BI) e visualização, utilizada para construir gráficos, dashboards interativos e exploração via consultas SQL.
 *   **JupyterLab**: Ambiente interativo para prototipagem de algoritmos, análise exploratória rápida e desenvolvimento de modelos analíticos.
-*   **PostgreSQL 15**: Banco de dados relacional que atua como repositório central de dados estruturados para as camadas analíticas.
+*   **PostgreSQL 18**: Banco de dados relacional que atua como repositório central de dados estruturados para as camadas analíticas.
 
 ---
 
