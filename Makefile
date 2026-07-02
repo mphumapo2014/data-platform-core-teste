@@ -15,11 +15,11 @@ setup:
 		exit 1; \
 	fi
 	@if [ ! -f .env ]; then \
-		if [ -f local.env ]; then \
-			cp local.env .env; \
-			echo ".env criado a partir de local.env"; \
+		if [ -f .env.example ]; then \
+			cp .env.example .env; \
+			echo ".env criado a partir de .env.example"; \
 		else \
-			echo "local.env não encontrado. Crie o .env manualmente."; \
+			echo ".env.example não encontrado. Crie o .env manualmente."; \
 			exit 1; \
 		fi; \
 	fi

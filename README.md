@@ -81,7 +81,7 @@ Qualquer arquivo SQL colocado dentro do diretório `docker/postgres/` será exec
 ├── Dockerfile                  # customização do container do Airflow
 ├── Dockerfile.superset         # customização do container do Superset
 ├── docker-compose.yml          # Definição de execução dos containers
-├── local.env                   # Modelo de variáveis de ambiente local
+├── .env.example                # Modelo de variáveis de ambiente do projeto
 ├── Makefile                    # Automação de tarefas locais (setup, format, lint, test)
 └── pyproject.toml              # Dependências de desenvolvimento controladas via Poetry
 ```
