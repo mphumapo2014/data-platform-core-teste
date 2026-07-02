@@ -2,7 +2,7 @@ FROM apache/superset:6.1.0
 
 USER root
 
-# Install PostgreSQL and MySQL drivers for Superset
-RUN pip install --no-cache-dir psycopg2-binary pymysql
+# Install PostgreSQL and MySQL drivers for Superset inside the virtualenv path
+RUN pip install --no-cache-dir --target=/app/.venv/lib/python3.10/site-packages psycopg2-binary pymysql
 
 USER superset

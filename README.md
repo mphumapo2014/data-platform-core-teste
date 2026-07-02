@@ -23,16 +23,42 @@ A documentação detalhada sobre a arquitetura da plataforma, as ferramentas uti
 *   Poetry (gerenciador de pacotes Python) instalado localmente.
 
 ### Passos para Execução
+
 1.  **Configurar variáveis de ambiente**:
     Crie o arquivo `.env` local copiando as configurações de exemplo:
     ```bash
     cp .env.example .env
     ```
-2.  **Inicializar a plataforma**:
-    Rode o comando automatizado do Makefile para instalar dependências Python locais, gerar o arquivo de requirements, construir os containers e inicializar as conexões/variáveis do Airflow:
+
+2.  **Subir os containers**:
     ```bash
-    make setup
+    docker compose up -d --build
     ```
+
+3.  **Configurar o Airflow** (variáveis, conexões e despausa das DAGs):
+    ```bash
+    make dev
+    ```
+    > Este passo configura a conexão com o banco, as variáveis de ambiente do Airflow e é necessário sempre que os containers forem recriados do zero.
+
+4.  **Popular o banco de dados** (Bronze → Silver → Gold):
+
+    Acesse o Airflow em http://localhost:8080 e dispare manualmente as DAGs de ingestão:
+    - `antaq_port_vessels_daily_sync` — busca dados de atracações da ANTAQ (ONTL)
+    - `conab_storage_monthly_sync` — busca dados de capacidade de armazenagem da CONAB (ONTL)
+
+    Após as ingestões concluírem, a DAG `dbt_silver_gold_run` será disparada automaticamente pelo Airflow via sensor, gerando as camadas Silver (views padronizadas) e Gold (tabela consolidada `port_storage_capacity_vs_vessels`).
+
+    > **Opcional**: Para rodar o DBT manualmente sem aguardar o scheduler:
+    > ```bash
+    > docker compose exec -e DBT_ALLOW_EXPERIMENTAL_ADAPTERS=true airflow dbt run \
+    >   --project-dir /opt/airflow/dags/dbt/core \
+    >   --profiles-dir /opt/airflow/dags/dbt/core
+    > ```
+
+5.  **Acessar o dashboard**:
+    Acesse o Superset em http://localhost:8088 (usuário: `admin`, senha: `admin`) e abra o dashboard **"Logística de Grãos e Portos - CONAB vs ANTAQ"** para visualizar os dados da Gold.
+
 
 ---
 
