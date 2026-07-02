@@ -69,7 +69,7 @@ Qualquer arquivo SQL colocado dentro do diretório `docker/postgres/` será exec
 ```text
 ├── airflow/
 │   ├── airflow.cfg             # Arquivo de configuração do Airflow
-│   ├── dags/                   # DAGs de orquestração de tarefas (ex: sample_dag.py)
+│   ├── dags/                   # DAGs de orquestração de tarefas (ex: conab_storage_monthly_sync_dag.py)
 │   ├── helpers/                # Scripts Python auxiliares e conexões de rede
 │   ├── plugins/                # Plugins e operadores customizados (ex: cliente_postgres.py)
 │   └── templates/              # Modelos de e-mails ou consultas SQL
