@@ -43,6 +43,11 @@ x-airflow-environment: &airflow-common-env
   AIRFLOW_REPO_BASE: ${AIRFLOW_HOME}
   AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: ${AIRFLOW_HOME}/simple_auth_passwords.json
   AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: 'admin:admin,airflow:admin'
+  # Configurações de desenvolvimento injetadas automaticamente (substitui a necessidade do "make dev")
+  AIRFLOW_VAR_AIRFLOW_ORGAO: 'core'
+  AIRFLOW_VAR_AIRFLOW_VARIABLES: '{"core":{"codigos_ug":[113601,113602]},"unb":{"codigos_ug":[154040]},"ibama":{"codigos_ug":[440001,440048,440050]},"mgi":{"codigos_ug":[201082]}}'
+  AIRFLOW_VAR_DYNAMIC_SCHEDULES: '{"sample_ingest_dag":{"type":"cron","value":"0 12 * * *"}}'
+  AIRFLOW_CONN_POSTGRES_DEFAULT: 'postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}'
   # A ENV AIRFLOW_REPO_BASE É IMPORTANTE PARA SINCRONIZAR COM O SISTEMA DE PASTAS
   # DO AIRFLOW EM HOMOLOG E PROD, ELES POSSUEM UMA ESTRUTURA DE PASTAS DIFERENTE
   # USAR ESSA ENV NOS CÓDIGOS PARA NÃO HAVER CONFLITOS
