@@ -62,6 +62,45 @@ A estrutura lógica do banco de dados segue a arquitetura de dados em camadas (B
 
 ---
 
+## 3. Orquestração das Transformações: DBT + Astronomer Cosmos
+
+As transformações das camadas Silver e Gold são escritas em SQL utilizando o **dbt (data build tool)**. A integração com o Airflow é feita via **Astronomer Cosmos**, uma biblioteca que converte automaticamente cada modelo `.sql` do projeto dbt em uma task nativa do Airflow.
+
+### Como funciona na prática
+
+O fluxo completo de dados é orquestrado por três DAGs interdependentes:
+
+```
+DAG: antaq_port_vessels_daily_sync (@daily)
+  └── Ingestão Bronze: chama a API ONTL e salva dados brutos no PostgreSQL
+
+DAG: conab_storage_monthly_sync (@monthly)
+  └── Ingestão Bronze: chama a API ONTL e salva dados brutos no PostgreSQL
+
+DAG: dbt_silver_gold_run (@daily)
+  ├── Aguarda antaq_port_vessels_daily_sync concluir (ExternalTaskSensor)
+  ├── dbt run: stg_antaq_atracacoes (Silver)
+  ├── dbt run: stg_conab_armazens (Silver)
+  └── dbt run: port_storage_capacity_vs_vessels (Gold)
+```
+
+A DAG `dbt_silver_gold_run` utiliza um `ExternalTaskSensor` para aguardar a conclusão da ingestão da ANTAQ antes de iniciar. Como a CONAB é mensal, a DAG do DBT não aguarda por ela — quando a CONAB concluir sua execução mensal, o DBT irá processar os dados novos na próxima execução diária automaticamente.
+
+### Por que Cosmos?
+
+Sem o Cosmos, seria necessário manter manualmente a lista de modelos dbt na DAG do Airflow. Com o Cosmos, basta criar um novo arquivo `.sql` dentro de `airflow/dags/dbt/core/models/` e ele será descoberto e adicionado automaticamente como uma nova task no Airflow na próxima execução — sem nenhuma alteração no código da DAG.
+
+### Adicionando novos modelos dbt
+
+Para adicionar uma nova tabela Gold ou Silver ao pipeline:
+1. Criar o arquivo SQL em `airflow/dags/dbt/core/models/silver/` ou `.../gold/`.
+2. Usar `{{ ref('nome_do_modelo_dependente') }}` para declarar dependências.
+3. Commitar e fazer push. O Cosmos detecta automaticamente o novo modelo e o integra ao Airflow.
+
+---
+
+
+
 ## 3. Funcionamento em Ambiente de Produção
 
 Em produção, o sistema difere do ambiente local em termos de infraestrutura, segurança e persistência:
