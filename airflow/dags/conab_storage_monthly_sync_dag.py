@@ -30,6 +30,7 @@ default_args = {
     description="Monthly incremental synchronization of CONAB storage capacities from ONTL API",
     schedule="@monthly",
     catchup=False,
+    is_paused_upon_creation=False,
     tags=["conab", "ontl", "armazens", "monthly"],
 )
 def conab_storage_monthly_sync() -> None:

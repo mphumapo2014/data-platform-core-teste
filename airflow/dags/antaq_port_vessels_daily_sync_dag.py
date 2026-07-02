@@ -30,6 +30,7 @@ default_args = {
     description="Daily incremental synchronization of ANTAQ vessel dockings from ONTL API",
     schedule="@daily",
     catchup=False,
+    is_paused_upon_creation=False,
     tags=["antaq", "ontl", "portos", "daily"],
 )
 def antaq_port_vessels_daily_sync() -> None:

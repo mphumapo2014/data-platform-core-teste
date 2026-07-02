@@ -64,6 +64,7 @@ execution_config = ExecutionConfig(
     description="Runs all DBT models (Silver + Gold) after ingestion DAGs complete",
     schedule="@daily",
     catchup=False,
+    is_paused_upon_creation=False,
     tags=["dbt", "silver", "gold", "transform"],
 )
 def dbt_silver_gold_run() -> None:
