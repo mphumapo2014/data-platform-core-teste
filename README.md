@@ -23,37 +23,48 @@ A documentação detalhada sobre a arquitetura da plataforma, as ferramentas uti
 *   Poetry (gerenciador de pacotes Python) instalado localmente.
 
 ### Passos para Execução
-1.  Crie o arquivo de configuração de variáveis de ambiente local a partir do modelo básico:
+1.  **Configurar variáveis de ambiente**:
+    Crie o arquivo `.env` local copiando as configurações de exemplo:
     ```bash
-    cp local.env .env
+    cp .env.example .env
     ```
-2.  Construa as imagens, inicialize o banco de dados e as conexões do Airflow utilizando o Makefile:
+2.  **Inicializar a plataforma**:
+    Rode o comando automatizado do Makefile para instalar dependências Python locais, gerar o arquivo de requirements, construir os containers e inicializar as conexões/variáveis do Airflow:
     ```bash
     make setup
     ```
 
 ---
 
-## 3. Portas dos Serviços Locais
+## 3. Serviços e Credenciais de Acesso
 
-Após a inicialização do Docker Compose, os serviços estarão acessíveis nas seguintes portas:
+Após a inicialização completa, os serviços estarão disponíveis nos seguintes endereços:
 
-| Serviço | Porta Local | URL de Acesso | Usuário Padrão | Senha Padrão |
-| :--- | :--- | :--- | :--- | :--- |
-| **Apache Airflow** | `8080` | http://localhost:8080 | `airflow` | `airflow` |
-| **Apache Superset** | `8088` | http://localhost:8088 | `admin` | `admin` |
-| **JupyterLab** | `8888` | http://localhost:8888 | Acesso direto | Sem senha |
-| **PostgreSQL** | `5432` | localhost:5432 | `postgres` | `postgres` |
+| Serviço | Porta Local | URL de Acesso | Usuário Padrão | Senha Padrão | Observação |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Apache Airflow** | `8080` | http://localhost:8080 | `admin` <br> `airflow` | `admin` <br> `airflow` | Autenticação estática definida via `simple_auth_passwords.json` |
+| **Apache Superset** | `8088` | http://localhost:8088 | `admin` | `admin` | Dashboards e datasets de testes pré-carregados |
+| **JupyterLab** | `8888` | http://localhost:8888 | Acesso direto | Sem senha | Mapeado no diretório `./notebooks` |
+| **PostgreSQL** | `5432` | localhost:5432 | `postgres` | `postgres` | Portas mapeadas e bancos pré-criados (`airflow`, `superset`) |
 
 ---
 
-## 4. Inicialização de Bancos de Dados
+## 4. Executando Transformações DBT Locais
+
+Para rodar e testar os modelos do dbt analíticos (camadas Silver/Gold) manualmente no banco local, acesse o container do Airflow e ative o adaptador Postgres experimental requerido pelo dbt v2:
+```bash
+docker compose exec -e DBT_ALLOW_EXPERIMENTAL_ADAPTERS=true airflow dbt run --project-dir /opt/airflow/dags/dbt/core --profiles-dir /opt/airflow/dags/dbt/core
+```
+
+---
+
+## 5. Inicialização de Bancos de Dados
 
 Qualquer arquivo SQL colocado dentro do diretório `docker/postgres/` será executado de forma automática na primeira inicialização do container do banco de dados PostgreSQL. Utilize esta pasta para carregar definições de esquemas, tabelas e dados iniciais de novos projetos.
 
 ---
 
-## 5. Estrutura do Repositório
+## 6. Estrutura do Repositório
 
 ```text
 ├── airflow/

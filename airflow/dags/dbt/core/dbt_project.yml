@@ -1,0 +1,28 @@
+name: 'core'
+version: '1.0.0'
+config-version: 2
+
+# This setting configures which profile to use from profiles.yml
+profile: 'core'
+
+# These settings configure where DBT will look for files
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  core:
+    # Configures target database schemas for models
+    silver:
+      +schema: silver
+      +materialized: view
+    gold:
+      +schema: gold
+      +materialized: table

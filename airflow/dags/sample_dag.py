@@ -25,7 +25,7 @@ with DAG(
     "generic_sample_dag",
     default_args=default_args,
     description="A simple generic sample DAG",
-    schedule_interval=None,
+    schedule=None,
     catchup=False,
     tags=["boilerplate", "test"],
 ) as dag:

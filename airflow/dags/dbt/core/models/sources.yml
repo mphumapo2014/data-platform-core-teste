@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: conab_qtdcapacidarmazenmunicipio
+        description: "Raw CONAB warehouse static capacity and quantities per municipality from ONTL."
+      - name: antaq_atracacaoembarcacao
+        description: "Raw ANTAQ port vessel dockings and operational logs from ONTL."

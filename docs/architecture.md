@@ -6,22 +6,29 @@ Este documento descreve a infraestrutura técnica, as ferramentas utilizadas, a 
 
 ## 1. Ferramentas e Utilidades
 
-A plataforma unifica três ferramentas principais para cobrir o ciclo completo de engenharia, análise e consumo de dados:
+A plataforma unifica as seguintes tecnologias para cobrir o ciclo completo de engenharia, análise e consumo de dados:
 
-### Apache Airflow
-O Apache Airflow é a ferramenta central de orquestração de dados. Ele não realiza o armazenamento dos dados, mas gerencia a execução de fluxos de trabalho representados como Grafos Acíclicos Dirigidos (DAGs).
-*   **Função**: Agendar tarefas, monitorar execuções, tratar dependências, gerenciar retentativas (retries) em caso de falha de rede ou de sistema, e centralizar logs de erro.
-*   **Utilização**: Execução de scripts de extração, chamadas de API, processamento de arquivos XLSX/CSV e cargas no banco de dados relacional.
+### Apache Airflow (Versão 3.x)
+O Apache Airflow 3.x é a ferramenta central de orquestração de dados. Ele gerencia a execução de fluxos de trabalho representados como Grafos Acíclicos Dirigidos (DAGs) utilizando a nova arquitetura FastAPI no API/Webserver e o Task SDK.
+*   **Função**: Agendar tarefas, monitorar execuções, gerenciar retentativas (retries) e logs de erro.
+*   **Segurança (JWT)**: A comunicação interna entre componentes do Airflow 3 é protegida por JWT (configurada via `AIRFLOW__API_AUTH__JWT_SECRET`).
+*   **Gerenciador de Acesso**: Utiliza o `SimpleAuthManager` para fins de desenvolvimento (com credenciais lidas do arquivo `simple_auth_passwords.json`).
+*   **Utilização**: Execução de scripts de extração, chamadas de API, processamento de arquivos e orquestração de modelos DBT.
+
+### PostgreSQL (Versão 18-alpine)
+O PostgreSQL 18-alpine é o banco de dados relacional oficial utilizado no ambiente de desenvolvimento local.
+*   **Provisionamento Automático**: Inicializa automaticamente múltiplos bancos (`airflow` e `superset`) na primeira execução através do script `docker/postgres/init.sql`.
+*   **Mapeamento de Volume**: Devido às mudanças de versionamento maior do PostgreSQL 18+, o volume persistente é montado em `/var/lib/postgresql` (ao invés do subdiretório `/data`) para compatibilidade com o cluster do banco.
 
 ### Apache Superset
 O Apache Superset é a camada de Business Intelligence (BI) e visualização de dados.
-*   **Função**: Conectar-se ao banco de dados relacional para expor dashboards interativos, gráficos de fluxo, tabelas de controle e mapas georreferenciados. Possui uma interface SQL Lab que permite a analistas executar consultas diretamente no banco sem necessidade de clientes externos.
-*   **Utilização**: Consumo dos dados consolidados na camada final (Gold) por parte dos usuários e diretores para tomada de decisão.
+*   **Função**: Conectar-se ao banco de dados relacional para expor dashboards interativos, gráficos e tabelas de controle. Possui a interface SQL Lab para consultas diretas.
+*   **Utilização**: Consumo dos dados consolidados na camada final (Gold) por parte dos usuários e diretores.
 
 ### JupyterLab
 O JupyterLab é o ambiente de desenvolvimento interativo focado em análise exploratória e prototipagem.
-*   **Função**: Permitir a execução interativa de código Python em blocos (Notebooks), facilitando a inspeção imediata de dados estruturados.
-*   **Utilização**: Análise inicial das fontes de dados brutas, desenvolvimento de modelos econométricos e prototipagem de algoritmos de limpeza (como processamento de linguagem natural e IA generativa) antes de integrá-los como DAGs do Airflow.
+*   **Função**: Permitir a execução interativa de código Python em blocos (Notebooks), facilitando a inspeção de dados estruturados.
+*   **Utilização**: Análise inicial das fontes de dados brutas e prototipagem de algoritmos de limpeza.
 
 ---
 
@@ -93,3 +100,50 @@ Tarefas que consistem em chamadas HTTP simples (biblioteca `requests`), leitura 
 Tarefas que precisam interagir com sites complexos sem APIs abertas, exigindo renderização de tela, preenchimento de formulários e simulação de cliques:
 *   **Execução Headless**: Podem rodar diretamente nos containers do Airflow, desde que o Dockerfile do Airflow seja customizado para instalar os binários de navegadores (como Chromium) e seus respectivos webdrivers.
 *   **Arquitetura via Trigger Remoto**: Para automações complexas que necessitam de interface gráfica ativa ou rodam em sistemas operacionais específicos (como servidores Windows dedicados), a boa prática é o script do RPA residir na máquina externa. O Airflow atua apenas enviando um gatilho de execução (via chamada de API ou comando SSH) e aguarda o encerramento do processo para ler os dados exportados.
+
+---
+
+## 6. Arquitetura de Ambientes e Executores
+
+O projeto divide as definições de Docker Compose em três perfis arquiteturais distintos para otimização de recursos e isolamento de banco de dados:
+
+### Desenvolvimento Local (`docker-compose.yml`)
+*   **Finalidade**: Ambiente completo de codificação, teste de DAGs e exploração interativa.
+*   **Composição**: Airflow (Standalone), PostgreSQL 18 local (com inicialização automática dos schemas de Airflow e Superset), Apache Superset e JupyterLab.
+*   **Orquestração**: Executa em modo standalone integrado, facilitando testes e depuração em máquinas pessoais.
+
+### Homologação / Staging (`docker-compose.staging.yml`)
+*   **Finalidade**: Validação final de pipelines com fontes reais de homologação.
+*   **Composição**: Apenas o container do Airflow (executando em modo standalone).
+*   **Arquitetura**: **Sem banco de dados local**. Conecta-se a um banco de dados relacional PostgreSQL externo e gerenciado através das variáveis de conexão declaradas no arquivo `.env`.
+
+### Produção (`docker-compose.prod.yml`)
+*   **Finalidade**: Execução contínua, estável e otimizada dos fluxos de dados corporativos.
+*   **Composição**: Airflow segmentado em três serviços independentes:
+    1.  `airflow-webserver`: Interface do usuário FastAPI.
+    2.  `airflow-scheduler`: Orquestrador e agendador de DAGs.
+    3.  `airflow-triggerer`: Executor assíncrono de triggers adiáveis.
+*   **Executor Otimizado (LocalExecutor)**: As tarefas de produção rodam em paralelo no container do Scheduler usando o `LocalExecutor`. Isso **elimina** a necessidade de subir containers adicionais de fila (como Redis) e workers distribuídos (Celery Workers), garantindo economia de CPU/RAM significativos no servidor e evitando travamentos por sobrecarga.
+*   **Arquitetura**: **Sem banco de dados local**, conectando-se a instâncias externas resilientes.
+
+---
+
+### Gerenciamento de Credenciais e Segurança (Airflow 3)
+
+O Apache Airflow 3 introduziu o `SimpleAuthManager` como gerenciador de segurança padrão para facilitar a inicialização. A gestão de credenciais difere significativamente entre os ambientes:
+
+#### 1. Credenciais no Desenvolvimento Local
+*   **Mecanismo**: O `SimpleAuthManager` armazena as credenciais em formato JSON simples em disco.
+*   **Configuração**: Mapeamos o arquivo local `airflow/simple_auth_passwords.json` para dentro do container e definimos a variável `AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE` apontando para ele.
+*   **Usuários e Perfis**: Os usuários aceitos pelo sistema são declarados na variável `AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS`. No ambiente local, os usuários `admin` e `airflow` são registrados com o papel de administradores (`admin`).
+*   **Credenciais Padrão**:
+    *   `admin` / `admin`
+    *   `airflow` / `airflow`
+
+#### 2. Credenciais em Staging e Produção
+*   **Senhas Personalizadas**: **Nunca utilize as credenciais padrão do ambiente local no staging ou produção.**
+*   **Configuração**: Para definir senhas seguras sem expor dados no código, você deve:
+    1. Modificar a variável `AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS` no arquivo `.env` do respectivo servidor para registrar os nomes de usuários reais e seus perfis (ex: `usuario_prod:admin,analista:viewer`).
+    2. Modificar o arquivo JSON de senhas no servidor apontado por `AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE` com as senhas complexas e de alta entropia para esses usuários.
+*   **Migração para Autenticação Corporativa (Recomendado para Produção)**:
+    Para ambientes produtivos robustos com múltiplos acessos de usuários, o `SimpleAuthManager` não é recomendado devido à limitação de senhas em texto puro. Nesses casos, deve-se alternar para o **`FabAuthManager`** (Flask AppBuilder Auth Manager) para armazenamento criptografado no banco de dados, ou um gerenciador OAuth/OIDC externo (como Keycloak ou Google OAuth) configurando a chave `auth_manager` na seção `[core]` do `airflow.cfg`.

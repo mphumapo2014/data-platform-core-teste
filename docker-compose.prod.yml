@@ -1,0 +1,90 @@
+# ==============================================================================
+# DATA PLATFORM CORE - AMBIENTE DE PRODUÇÃO
+# ==============================================================================
+# Executa o Airflow com SERVIÇOS SEPARADOS (Webserver, Scheduler, Triggerer)
+# para evitar travamentos e conflitos de concorrência.
+# Utiliza LOCALEXECUTOR (rodando tarefas no container do Scheduler) para economizar
+# recursos e evitar a necessidade de subir containers de Redis e Celery Workers.
+# Conecta-se a um banco de dados PostgreSQL externo de produção.
+# ==============================================================================
+
+version: '3.8'
+
+x-airflow-common: &airflow-common
+  build: .
+  user: "${AIRFLOW_UID:-50000}:0"
+  env_file:
+    - .env
+  volumes:
+    # Em produção, o ideal é que as DAGs e plugins sejam montados estaticamente 
+    # no container (durante o build) ou sincronizados dinamicamente via Git-Sync.
+    - ./airflow/airflow.cfg:/opt/airflow/airflow.cfg
+    - ./airflow/dags:/opt/airflow/dags/
+    - ./airflow/plugins:/opt/airflow/plugins/
+    - ./airflow/helpers:/opt/airflow/helpers/
+    - ./airflow/simple_auth_passwords.json:/opt/airflow/simple_auth_passwords.json
+    - ./airflow/dags/dbt/ipea/profiles.yml:/opt/airflow/.dbt/profiles.yml
+    - airflow_logs:/opt/airflow/logs
+
+x-airflow-environment: &airflow-common-env
+  AIRFLOW__CORE__DEFAULT_TIMEZONE: 'America/Sao_Paulo'
+  AIRFLOW__CORE__ENABLE_XCOM_PICKLING: 'true'
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY}
+  AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET}
+  AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+  AIRFLOW__CORE__TEST_CONNECTION: Enabled
+  AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth
+  # Banco de dados externo de Produção
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}
+  AIRFLOW__EMAIL__DEFAULT_EMAIL_ON_RETRY: 'false'
+  AIRFLOW__EMAIL__DEFAULT_EMAIL_ON_FAILURE: 'false'
+  AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: 'America/Sao_Paulo'
+  AIRFLOW__WEBSERVER__INSTANCE_NAME: "Data Platform - PRODUÇÃO"
+  AIRFLOW__WEBSERVER__NAVBAR_COLOR: '#FF9C9C' # Cor vermelha clara sinalizando perigo/produção
+  AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW__WEBSERVER__SECRET_KEY}
+  PYTHONPATH: "/opt/airflow/dags:/opt/airflow/plugins:/opt/airflow/helpers:$PYTHONPATH"
+  _AIRFLOW_DB_MIGRATE: 'true'
+  _AIRFLOW_WWW_USER_CREATE: 'true'
+  _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-airflow_admin}
+  _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-airflow_admin}
+  AIRFLOW__CORE__PLUGINS_FOLDER: /opt/airflow/plugins
+  AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+  AIRFLOW_REPO_BASE: /opt/airflow
+  AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/simple_auth_passwords.json
+  AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: 'admin:admin,airflow:admin'
+
+services:
+  # 1. Interface Web do Airflow
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: [ "CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health" ]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+    restart: always
+    environment:
+      <<: *airflow-common-env
+
+  # 2. Scheduler (Agendador de DAGs e Tarefas)
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    restart: always
+    environment:
+      <<: *airflow-common-env
+
+  # 3. Triggerer (Execução assíncrona de Triggers)
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+    restart: always
+    environment:
+      <<: *airflow-common-env
+
+volumes:
+  airflow_logs:
