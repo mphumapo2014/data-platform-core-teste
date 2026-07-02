@@ -35,11 +35,11 @@ A documentação detalhada sobre a arquitetura da plataforma, as ferramentas uti
     docker compose up -d --build
     ```
 
-3.  **Configurar o Airflow** (variáveis, conexões e despausa das DAGs):
+3.  **Configurar o Airflow** (variáveis e conexões):
     ```bash
     make dev
     ```
-    > Este passo configura a conexão com o banco, as variáveis de ambiente do Airflow e é necessário sempre que os containers forem recriados do zero.
+    > Este passo configura a conexão com o banco e as variáveis de ambiente do Airflow, sendo necessário sempre que os containers forem recriados do zero.
 
 4.  **Popular o banco de dados** (Bronze → Silver → Gold):
 
