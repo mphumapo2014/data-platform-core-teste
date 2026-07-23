@@ -72,14 +72,20 @@ def antaq_port_vessels_daily_sync() -> None:
         target_schema = Variable.get("db_schema_raw", default_var="raw")
 
         # Insert/Upsert into the database.
-        # Since int_idaatracacaoembarcacao is the unique operational record ID,
-        # conflict resolution will update existing records with revised times/states
-        # and insert new dockings.
+        # int_idaatracacaoembarcacao is NOT globally unique across years -- confirmed
+        # 2026-07-20 via a real failure: the 2026-07-15 run failed with "ON CONFLICT
+        # DO UPDATE command cannot affect row a second time" because this task merges
+        # current_year + previous_year into a single batch, and two dockings (one from
+        # each year) shared the same int_idaatracacaoembarcacao value. This is the same
+        # class of bug found and fixed the same day in antt_movimentacaocarga (see
+        # antt_railway_cargo_daily_sync_dag.py): the ID resets per year at the source.
+        # int_ano is included in the conflict key so cross-year collisions insert as
+        # new rows instead of colliding within the same upsert command.
         db_client.insert_data(
             data=all_records,
             table_name="antaq_atracacaoembarcacao",
             schema=target_schema,
-            conflict_fields=["int_idaatracacaoembarcacao"]
+            conflict_fields=["int_ano", "int_idaatracacaoembarcacao"]
         )
 
         logging.info(f"Successfully processed and upserted {len(all_records)} vessel docking records.")

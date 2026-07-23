@@ -8,3 +8,25 @@ sources:
         description: "Raw CONAB warehouse static capacity and quantities per municipality from ONTL."
       - name: antaq_atracacaoembarcacao
         description: "Raw ANTAQ port vessel dockings and operational logs from ONTL."
+      - name: antt_movimentacaocarga
+        description: "Raw ANTT station-to-station railway cargo movement (TU/TKU by merchandise) from ONTL."
+      - name: vw_anuario_ferrocargastransp
+        description: "Raw ANTT annual (%) share of main cargo groups transported by railway (agri bulk vs. iron ore vs. others) from ONTL."
+      - name: vw_anuario_ferrotranspproducao
+        description: "Raw ANTT total annual railway transport production (TU/TKU) from ONTL."
+      - name: vw_anuario_ferrooperacaoportos
+        description: "Raw ANTT annual railway operation towards ports, per railway (loaded/return TU) from ONTL."
+      - name: vw_anuario_movtranspferroviario
+        description: "Raw ANTT annual non-agricultural solid bulk movement by railway (TU) from ONTL."
+      - name: vw_anuario_ferrotranspmilhosoja
+        description: "Raw ANTT annual soybean/corn/soybean-meal volumes transported by railway from ONTL."
+      - name: vw_anuario_transpsojamilhoinstportuarias
+        description: "Raw ANTT annual soybean+corn tonnage reaching port facilities, split by modal (railway/inland waterway/highway) from ONTL. CORRECTED 2026-07-20: despite the name, this dataset has NO origin/destination or per-port breakdown -- only int_ano, vhr_ferroviario, flt_navinterior, flt_rodoviario. Not a source for the railway Origin-Destination matrix (see stg_antt_movimentacaocarga / ferrovia_matriz_od instead). Has native duplicate rows per year (2-7 identical copies), deduplicated in stg_antt_transp_soja_milho_portos."
+      - name: antt_movimentotrensdecarga
+        description: "Raw ANTT number of cargo trains moved per railway/month from ONTL."
+      - name: resenha_transporteferroviario
+        description: "Raw ANTT monthly railway transport summary (resenha), cargo volume by merchandise group, from ONTL."
+      - name: antt_terminalferroviario
+        description: "Raw ANTT railway terminals per station, with static wagon/TU capacity and average load/unload times, from ONTL."
+      - name: antt_velocidademaximatrem
+        description: "Raw ANTT authorized max train speed per railway line segment (loaded + empty, tagged by tipo_trem) from ONTL."

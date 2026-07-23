@@ -1,12 +1,21 @@
 """
 DBT Transformation DAG: Silver and Gold layers.
 
-This DAG runs automatically after both ANTAQ and CONAB ingestion DAGs complete,
-executing all DBT models in order:
-  1. Silver: stg_antaq_atracacoes, stg_conab_armazens (views)
+This DAG runs automatically after the daily ingestion DAGs complete
+(ANTAQ ports + the full set of ANTT railway DAGs; CONAB is monthly and is
+picked up on whichever daily run follows it), executing all DBT models:
+  1. Silver: stg_antaq_atracacoes, stg_conab_armazens, stg_antt_* (views)
   2. Gold:   port_storage_capacity_vs_vessels (table)
 
 Uses Astronomer Cosmos for native Airflow+DBT integration.
+
+Note on the wait sensors: ExternalTaskSensor matches by exact logical_date,
+which lines up correctly for normal @daily SCHEDULED runs of this DAG (every
+DAG below shares the same daily schedule, so their logical dates coincide).
+It does NOT line up for ad-hoc MANUAL triggers of this DAG (a manual run's
+logical_date won't match any scheduled run of the upstream DAGs) -- for
+one-off manual dbt testing, trigger with a --logical-date matching an
+already-successful run of the DAGs below instead of relying on this sensor.
 """
 
 import os
@@ -57,6 +66,25 @@ execution_config = ExecutionConfig(
     dbt_executable_path="dbt",
 )
 
+# All daily ingestion DAGs whose data feeds a Silver/Gold model. CONAB is
+# deliberately excluded here (it's @monthly, so its logical_date never lines
+# up with this @daily DAG's own logical_date -- it's picked up naturally on
+# whichever daily dbt run follows a monthly CONAB run).
+UPSTREAM_DAILY_DAGS = [
+    "antaq_port_vessels_daily_sync",
+    "antt_railway_cargo_daily_sync",
+    "antt_railway_cargo_composition_daily_sync",
+    "antt_railway_annual_production_daily_sync",
+    "antt_railway_port_operations_daily_sync",
+    "antt_railway_bulk_movement_daily_sync",
+    "antt_railway_grain_transport_daily_sync",
+    "antt_train_movements_daily_sync",
+    "antt_railway_transport_summary_daily_sync",
+    "antt_railway_terminals_daily_sync",
+    "antt_railway_max_speed_daily_sync",
+    "antt_railway_grain_port_destination_daily_sync",
+]
+
 
 @dag(
     "dbt_silver_gold_run",
@@ -69,23 +97,24 @@ execution_config = ExecutionConfig(
 )
 def dbt_silver_gold_run() -> None:
     """
-    Waits for both ANTAQ and CONAB ingestion DAGs to finish,
+    Waits for the ANTAQ + all ANTT railway ingestion DAGs to finish,
     then runs all DBT models to populate Silver and Gold layers.
     """
 
-    # Wait for ANTAQ daily sync to complete before running DBT
-    # Note: CONAB runs monthly (@monthly). When it runs, DBT will pick up
-    # the new data on the next @daily execution automatically.
-    wait_antaq = ExternalTaskSensor(
-        task_id="wait_antaq_sync",
-        external_dag_id="antaq_port_vessels_daily_sync",
-        external_task_id=None,
-        allowed_states=[DagRunState.SUCCESS],
-        failed_states=[DagRunState.FAILED],
-        mode="reschedule",
-        timeout=3600,
-        poke_interval=60,
-    )
+    # One reschedule-mode sensor per upstream DAG, all gating dbt_run.
+    wait_tasks = [
+        ExternalTaskSensor(
+            task_id=f"wait_{dag_id}",
+            external_dag_id=dag_id,
+            external_task_id=None,
+            allowed_states=[DagRunState.SUCCESS],
+            failed_states=[DagRunState.FAILED],
+            mode="reschedule",
+            timeout=3600,
+            poke_interval=60,
+        )
+        for dag_id in UPSTREAM_DAILY_DAGS
+    ]
 
     # Run all DBT models (Silver first, then Gold - Cosmos resolves order via DAG ref)
     dbt_run = DbtTaskGroup(
@@ -100,7 +129,7 @@ def dbt_silver_gold_run() -> None:
         },
     )
 
-    wait_antaq >> dbt_run
+    wait_tasks >> dbt_run
 
 
 dbt_silver_gold_run_dag = dbt_silver_gold_run()

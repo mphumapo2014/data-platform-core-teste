@@ -1,4 +1,5 @@
 import logging
+import time
 import requests
 from typing import Any, Dict, List
 
@@ -8,6 +9,10 @@ class ClientONTL:
     Based on endpoints documented at: https://ontl.infrasa.gov.br/dados/consulta-a-base-de-dados/
     """
     BASE_URL = "https://ontl-apim.infrasa.gov.br/api/public/datasets"
+    DEFAULT_PER_PAGE = 100
+    DEFAULT_TIMEOUT = 30
+    MAX_RETRIES = 3
+    RETRY_BACKOFF_SECONDS = 5
 
     def __init__(self, token: str | None = None) -> None:
         self.token = token
@@ -19,23 +24,137 @@ class ClientONTL:
             self.headers["Authorization"] = f"Bearer {token}"
         logging.info("[ClientONTL] Initialized client for ONTL API.")
 
-    def _get_dataset(self, endpoint: str, params: dict | None = None) -> List[Dict[str, Any]]:
-        """Generic method to fetch a dataset from ONTL API using endpoint name."""
-        url = f"{self.BASE_URL}/{endpoint}"
-        logging.info(f"[ClientONTL] Fetching dataset {endpoint} from {url} with params {params}...")
+    def _get_dataset(
+        self,
+        endpoint: str,
+        params: dict | None = None,
+        order_by: str | None = None,
+    ) -> List[Dict[str, Any]]:
+        """Fetch a full dataset from the ONTL API for the given endpoint,
+        transparently paginating through every page. Falls back to a mock
+        dataset if the endpoint is explicitly flagged as fake, or if the
+        live request fails after retries."""
+        if endpoint.endswith("_fake"):
+            logging.info(f"[ClientONTL] Endpoint {endpoint} is flagged as mock; using mock dataset.")
+            return self._get_mock_dataset(endpoint)
+
         try:
-            # If the endpoint is flagged as fake or mock, skip request
-            if endpoint.endswith("_fake"):
-                raise ValueError("Simulated endpoint bypass for fake/mock datasets")
-            response = requests.get(url, headers=self.headers, params=params, timeout=15)
-            response.raise_for_status()
-            return response.json().get("data", [])
+            return self._fetch_all_pages(endpoint, params=params, order_by=order_by)
         except Exception as e:
             logging.warning(
                 f"[ClientONTL] Failed to fetch live data for dataset {endpoint}: {e}. "
                 f"Falling back to mock dataset."
             )
             return self._get_mock_dataset(endpoint)
+
+    def _fetch_all_pages(
+        self,
+        endpoint: str,
+        params: dict | None = None,
+        order_by: str | None = None,
+        per_page: int = DEFAULT_PER_PAGE,
+    ) -> List[Dict[str, Any]]:
+        """Iterates every page of a paginated ONTL dataset endpoint and
+        concatenates the results. The ONTL API requires at least one filter
+        (e.g. int_ano) on every call; without it, it returns
+        {"error": "..."} instead of data, which is raised here explicitly
+        instead of being silently swallowed."""
+        url = f"{self.BASE_URL}/{endpoint}"
+        base_params: Dict[str, Any] = dict(params or {})
+        if order_by:
+            base_params.setdefault("order_by", order_by)
+            base_params.setdefault("order_dir", "asc")
+
+        all_records: List[Dict[str, Any]] = []
+        page = 1
+
+        while True:
+            page_params = {**base_params, "per_page": per_page, "page": page}
+            logging.info(f"[ClientONTL] Fetching {endpoint} page {page} from {url} with params {page_params}...")
+            data = self._request_with_retry(url, page_params, endpoint)
+
+            if isinstance(data, dict) and "error" in data:
+                raise ValueError(
+                    f"ONTL API error for {endpoint} (page {page}): {data['error']} | params: {page_params}"
+                )
+
+            records = data if isinstance(data, list) else data.get("data", data.get("results", []))
+            if not records:
+                logging.info(
+                    f"[ClientONTL] {endpoint}: no records on page {page} — extraction complete "
+                    f"({len(all_records)} records total)."
+                )
+                break
+
+            all_records.extend(records)
+            logging.info(
+                f"[ClientONTL] {endpoint}: page {page} -> {len(records)} records "
+                f"(total {len(all_records)})."
+            )
+
+            if len(records) < per_page:
+                break
+            page += 1
+
+        return all_records
+
+    # 429 gets its own, much more patient retry budget: confirmed 2026-07-19
+    # that repeated historical-backfill runs against antt_movimentacaocarga
+    # (a high-volume, many-pages-per-year endpoint) triggered real rate
+    # limiting from the ONTL API. The generic 3-retry/5s budget below exists
+    # for transient network blips, not for "the server is telling us to slow
+    # down" -- exhausting it on a 429 used to silently fall through to
+    # _get_dataset's mock-data fallback, which looked identical to a
+    # genuinely empty year in the logs. That's misleading, so 429 is retried
+    # separately, honoring the server's Retry-After header when present.
+    MAX_RETRIES_429 = 6
+    RETRY_BACKOFF_429_SECONDS = 30
+
+    def _request_with_retry(self, url: str, params: dict, endpoint: str) -> Any:
+        """Performs a GET request with retry + backoff on transient network
+        errors, and a separate, longer retry budget specifically for 429
+        (rate limit) responses."""
+        last_exc: Exception | None = None
+        attempt_429 = 0
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                response = requests.get(url, headers=self.headers, params=params, timeout=self.DEFAULT_TIMEOUT)
+                response.raise_for_status()
+                return response.json()
+            except requests.HTTPError as exc:
+                last_exc = exc
+                if exc.response is not None and exc.response.status_code == 429:
+                    attempt_429 += 1
+                    if attempt_429 >= self.MAX_RETRIES_429:
+                        break
+                    retry_after = exc.response.headers.get("Retry-After")
+                    wait_seconds = float(retry_after) if retry_after else self.RETRY_BACKOFF_429_SECONDS
+                    logging.warning(
+                        f"[ClientONTL] {endpoint}: rate limited (429), attempt "
+                        f"{attempt_429}/{self.MAX_RETRIES_429}. Waiting {wait_seconds}s before retrying..."
+                    )
+                    time.sleep(wait_seconds)
+                    continue
+                if attempt > self.MAX_RETRIES:
+                    break
+                logging.warning(
+                    f"[ClientONTL] {endpoint}: request failed (attempt {attempt}/{self.MAX_RETRIES}): {exc}. "
+                    f"Retrying in {self.RETRY_BACKOFF_SECONDS}s..."
+                )
+                time.sleep(self.RETRY_BACKOFF_SECONDS)
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_exc = exc
+                if attempt > self.MAX_RETRIES:
+                    break
+                logging.warning(
+                    f"[ClientONTL] {endpoint}: request failed (attempt {attempt}/{self.MAX_RETRIES}): {exc}. "
+                    f"Retrying in {self.RETRY_BACKOFF_SECONDS}s..."
+                )
+                time.sleep(self.RETRY_BACKOFF_SECONDS)
+        assert last_exc is not None
+        raise last_exc
 
     def _get_mock_dataset(self, endpoint: str) -> List[Dict[str, Any]]:
         """Generates realistic mock data for ONTL datasets if offline or unauthorized."""
@@ -203,20 +322,160 @@ class ClientONTL:
 
     def get_warehouse_capacities(self, ano: int = 2024) -> List[Dict[str, Any]]:
         """Fetch conab_qtdcapacidarmazenmunicipio (Dataset-898)."""
-        return self._get_dataset("conab_qtdcapacidarmazenmunicipio", {"int_ano": ano})
+        return self._get_dataset(
+            "conab_qtdcapacidarmazenmunicipio",
+            {"int_ano": ano},
+            order_by="int_idaqtdcapacidarmazenmunicipio",
+        )
 
     def get_port_vessels(self, ano: int = 2024) -> List[Dict[str, Any]]:
         """Fetch antaq_atracacaoembarcacao (Dataset-896)."""
-        return self._get_dataset("antaq_atracacaoembarcacao", {"int_ano": ano})
+        return self._get_dataset(
+            "antaq_atracacaoembarcacao",
+            {"int_ano": ano},
+            order_by="int_idaatracacaoembarcacao",
+        )
 
     def get_highway_extensions(self) -> List[Dict[str, Any]]:
         """Fetch SNV Highway Extensions (Dataset-820)."""
         return self._get_dataset("ontl_rodovias_snv_fake")
 
-    def get_railway_terminals(self) -> List[Dict[str, Any]]:
-        """Fetch Railway Terminals (Dataset-826)."""
-        return self._get_dataset("ontl_terminais_ferroviarios_fake")
+    def get_railway_terminals(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch antt_terminalferroviario (Dataset-826): railway terminals per
+        station, with static wagon/TU capacity and average load/unload times.
+        Upgraded from the previous mock-only implementation to hit the real
+        ONTL endpoint, which requires the mandatory int_ano filter."""
+        return self._get_dataset(
+            "antt_terminalferroviario",
+            {"int_ano": ano},
+            order_by="int_idaterminalferroviario",
+        )
 
     def get_transport_emissions(self) -> List[Dict[str, Any]]:
         """Fetch Pollutant Emissions by Transport Mode (Dataset-1025)."""
         return self._get_dataset("ontl_emissoes_transportes_fake")
+
+    def get_railway_cargo_movement(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch antt_movimentacaocarga (Dataset-870): station-to-station
+        railway cargo movement by merchandise, with TU/TKU volumes.
+        Note: the real ONTL API requires a temporal filter on every call
+        (int_ano), otherwise it returns an error instead of data."""
+        return self._get_dataset(
+            "antt_movimentacaocarga",
+            {"int_ano": ano},
+            order_by="int_idamovimentacaocarga",
+        )
+
+    def get_railway_cargo_composition(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch vw_anuario_ferrocargastransp (Anuário ONTL): annual share (%)
+        of main cargo groups transported by railway (agricultural bulk vs.
+        iron ore vs. others). One row per year."""
+        return self._get_dataset(
+            "vw_anuario_ferrocargastransp",
+            {"int_ano": ano},
+            order_by="int_ano",
+        )
+
+    def get_railway_annual_production(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch vw_anuario_ferrotranspproducao (Anuário ONTL): total annual
+        railway transport production (TU/TKU). One row per year."""
+        return self._get_dataset(
+            "vw_anuario_ferrotranspproducao",
+            {"int_ano": ano},
+            order_by="int_ano",
+        )
+
+    def get_railway_port_operations(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch vw_anuario_ferrooperacaoportos (Anuário ONTL): annual railway
+        operation towards ports, per railway (loaded/return TU). One row per
+        year + railway."""
+        return self._get_dataset(
+            "vw_anuario_ferrooperacaoportos",
+            {"int_ano": ano},
+            order_by="int_ano",
+        )
+
+    def get_railway_bulk_movement(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch vw_anuario_movtranspferroviario (Anuário ONTL): annual
+        non-agricultural solid bulk movement by railway (TU). One row per
+        year."""
+        return self._get_dataset(
+            "vw_anuario_movtranspferroviario",
+            {"int_ano": ano},
+            order_by="int_ano",
+        )
+
+    def get_railway_grain_transport(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch vw_anuario_ferrotranspmilhosoja (Anuário ONTL): annual
+        soybean, corn and soybean meal volumes transported by railway. One
+        row per year — directly relevant to the grain corridor analysis."""
+        return self._get_dataset(
+            "vw_anuario_ferrotranspmilhosoja",
+            {"int_ano": ano},
+            order_by="int_ano",
+        )
+
+    def get_railway_grain_port_destination(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch vw_anuario_transpsojamilhoinstportuarias (Anuário ONTL):
+        annual soybean+corn tonnage reaching port facilities nationally,
+        split by modal (railway/inland waterway/highway).
+        SCHEMA VALIDATED 2026-07-20 against a live sample: despite the
+        method/dataset name, this endpoint has NO origin/destination or
+        per-port breakdown -- it returns one row per year with columns
+        int_ano, vhr_ferroviario, flt_navinterior, flt_rodoviario only.
+        It is therefore NOT a source for the railway Origin-Destination
+        matrix (see antt_movimentacaocarga / get_railway_cargo_movement for
+        that -- it has real station-to-station origin/destination data).
+        Also confirmed live: the API returns 2-7 duplicate identical rows
+        per year; deduplicated downstream in the Silver layer."""
+        return self._get_dataset(
+            "vw_anuario_transpsojamilhoinstportuarias",
+            {"int_ano": ano},
+            order_by="int_ano",
+        )
+
+    def get_train_movements(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch antt_movimentotrensdecarga (ONTL): number of cargo trains
+        moved per railway/month."""
+        return self._get_dataset(
+            "antt_movimentotrensdecarga",
+            {"int_ano": ano},
+            order_by="int_idamovimentotrensdecarga",
+        )
+
+    def get_railway_transport_summary(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch resenha_transporteferroviario (ONTL): monthly railway
+        transport summary (\"resenha\"), cargo volume by merchandise group."""
+        return self._get_dataset(
+            "resenha_transporteferroviario",
+            {"int_ano": ano},
+            order_by="int_idatransporteferroviario",
+        )
+
+    def get_railway_max_speed(self, ano: int = 2024) -> List[Dict[str, Any]]:
+        """Fetch authorized maximum train speed per railway line segment,
+        combining the two ONTL endpoints for loaded and empty trains
+        (antt_velocidademaximatremcarregado / antt_velocidademaximatremvazio)
+        into a single tagged list via a "tipo_trem" field."""
+        loaded = self._get_dataset(
+            "antt_velocidademaximatremcarregado",
+            {"int_ano": ano},
+            order_by="int_idavelocidademaximatremcarregado",
+        )
+        for rec in loaded:
+            rec["tipo_trem"] = "carregado"
+            # Unified key: the two source endpoints each have their own ID
+            # column in a separate namespace; this gives callers a single,
+            # reliable, always-populated field to upsert on.
+            rec["id_velocidade_registro"] = rec.get("int_idavelocidademaximatremcarregado")
+
+        empty = self._get_dataset(
+            "antt_velocidademaximatremvazio",
+            {"int_ano": ano},
+            order_by="int_idavelocidademediatremvazio",
+        )
+        for rec in empty:
+            rec["tipo_trem"] = "vazio"
+            rec["id_velocidade_registro"] = rec.get("int_idavelocidademediatremvazio")
+
+        return loaded + empty
