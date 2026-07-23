@@ -13,6 +13,17 @@
 #
 # Se quiser rodar sem digitar "-f Makefile.restore-dump" toda vez, renomeie
 # este arquivo para "Makefile" (mas aí ele substitui o Makefile original).
+#
+# No Windows, o GNU Make não vem com um "sh" próprio -- se não achar um
+# sh.exe no PATH, ele tenta rodar as receitas via cmd.exe, que não entende a
+# sintaxe usada aqui (if/fi, $$, etc.) e falha com erros tipo "! foi
+# inesperado neste momento.". A linha abaixo aponta direto para o sh.exe que
+# vem junto do Git for Windows (caminho padrão de instalação). Se você
+# instalou o Git em outro lugar, ajuste o caminho -- ou rode este Makefile
+# de dentro do "Git Bash" em vez do PowerShell, que já resolve isso sozinho.
+ifeq ($(OS),Windows_NT)
+SHELL := C:/Program Files/Git/bin/sh.exe
+endif
 
 DUMP_FILE ?= postgres_data.dump
 DB_USER ?= postgres
