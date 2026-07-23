@@ -1,0 +1,46 @@
+# Makefile separado (não mexe no Makefile principal do projeto).
+#
+# Sobe o ambiente do zero numa máquina/pasta nova usando um dump do Postgres
+# já populado (raw/silver/gold), em vez de esperar as DAGs de ingestão
+# rodarem contra as fontes da ONTL/ANTT. Não recria charts/dashboard do
+# Superset manualmente -- isso é feito pelo init_superset.py, que já roda
+# sozinho no start do container (ver docker-compose.yml) e reconstrói os
+# charts + layout a partir dos dados restaurados.
+#
+# Uso (dentro da pasta do projeto, com o arquivo .dump presente):
+#   make -f Makefile.restore-dump
+#   make -f Makefile.restore-dump DUMP_FILE=outro_nome.dump
+#
+# Se quiser rodar sem digitar "-f Makefile.restore-dump" toda vez, renomeie
+# este arquivo para "Makefile" (mas aí ele substitui o Makefile original).
+
+DUMP_FILE ?= postgres_data.dump
+DB_USER ?= postgres
+DB_PASSWORD ?= postgres
+DB_NAME ?= postgres
+
+.PHONY: restore-dump
+
+restore-dump:
+	@if [ ! -f .env ]; then \
+		if [ -f .env.example ]; then \
+			cp .env.example .env; \
+			echo ".env criado a partir de .env.example"; \
+		else \
+			echo ".env.example não encontrado. Crie o .env manualmente."; \
+			exit 1; \
+		fi; \
+	fi
+	@if [ ! -f "$(DUMP_FILE)" ]; then \
+		echo "Arquivo de dump '$(DUMP_FILE)' não encontrado nesta pasta."; \
+		echo "Gere um com: docker compose exec -e PGPASSWORD=postgres postgres pg_dump -U postgres -d postgres -F c -f /tmp/postgres_data.dump && docker compose cp postgres:/tmp/postgres_data.dump ./postgres_data.dump"; \
+		exit 1; \
+	fi
+	docker compose up -d --build
+	@echo "Aguardando Postgres ficar pronto..."
+	@docker compose exec -T postgres sh -c 'for i in $$(seq 1 30); do pg_isready -U $(DB_USER) >/dev/null 2>&1 && exit 0; sleep 2; done; echo "Postgres não ficou pronto a tempo."; exit 1'
+	docker compose cp "$(DUMP_FILE)" postgres:/tmp/restore.dump
+	docker compose exec -e PGPASSWORD=$(DB_PASSWORD) postgres pg_restore -U $(DB_USER) -d $(DB_NAME) --clean --if-exists -1 /tmp/restore.dump
+	docker compose exec -T postgres rm -f /tmp/restore.dump
+	docker compose restart superset airflow
+	@echo "Ambiente restaurado a partir de '$(DUMP_FILE)'. Acesse http://localhost:8088 (admin/admin) e http://localhost:8080 (admin/admin)."
